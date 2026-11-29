@@ -77,6 +77,18 @@ python tools/soak.py --minutes 30          # saves clips on a loop and validates
 `soak.py` expects ffmpeg/ffprobe in `.tools/ffmpeg-master-latest-win64-gpl/bin` (or pass
 `--ffmpeg-dir`).
 
-## License
+## Licence
 
-GPL-3.0-only, see [`LICENSE`](LICENSE). Portions are informed by FTHR Clips (GPL-3.0).
+[![Licence: NPZ-SL-1.0](https://img.shields.io/badge/licence-NPZ--SL--1.0-dc2626)](https://github.com/H4ck3rPr0G4m3r/licence/blob/v1.0/LICENSE.md)
+
+Copyright © 2026 Nagy Péter Zalán (H4ck3r_pr0_g4m3r).
+
+This project is licensed under the
+[NPZ Source Licence 1.0](https://github.com/H4ck3rPr0G4m3r/licence/blob/v1.0/LICENSE.md)
+([summary](https://github.com/H4ck3rPr0G4m3r/licence/blob/v1.0/SUMMARY.md)).
+You may use and modify it for personal use. You may publish your own
+project based on it only if you have changed it substantially and you
+give credit. Commercial use requires permission. Email
+nagy.peter.zalan@gmail.com.
+
+BettrFTHR is inspired by FTHR Clips but contains no FTHR Clips code.

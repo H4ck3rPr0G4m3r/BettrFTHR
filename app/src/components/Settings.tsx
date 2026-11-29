@@ -221,7 +221,7 @@ export function Settings() {
           <Section title="About">
             <Row
               title={`BettrFTHR ${version}`}
-              help="Open source (GPL-3.0). If something breaks, the engine log helps find out why."
+              help="Source available under the NPZ Source Licence 1.0. If something breaks, the engine log helps find out why."
             >
               <Button
                 size="sm"

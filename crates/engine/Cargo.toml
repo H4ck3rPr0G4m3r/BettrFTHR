@@ -3,7 +3,7 @@ name = "bettr-engine"
 description = "BettrFTHR capture engine: WGC capture, hardware encode, replay buffer"
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 
 [dependencies]
 anyhow = "1"

@@ -48,7 +48,7 @@
     ],
     "publisher": "BettrFTHR contributors",
     "shortDescription": "Local game clipper: instant replays, recordings, quick edits, Discord sharing",
-    "copyright": "GPL-3.0-only",
+    "copyright": "Copyright © 2026 Nagy Péter Zalán (H4ck3r_pr0_g4m3r)",
     "category": "Video",
     "windows": {
       "nsis": {

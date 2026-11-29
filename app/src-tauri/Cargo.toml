@@ -2,7 +2,7 @@
 name = "bettr-app"
 description = "BettrFTHR desktop app: library, settings, engine supervision"
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 version.workspace = true
 
 [build-dependencies]
