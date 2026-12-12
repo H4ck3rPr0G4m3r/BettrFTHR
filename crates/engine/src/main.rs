@@ -632,6 +632,7 @@ fn main() -> Result<()> {
                     "encoded": s.encoded.load(Ordering::Relaxed),
                     "dropped": s.dropped.load(Ordering::Relaxed),
                     "captured": s.captured.load(Ordering::Relaxed),
+                    "skipped": s.skipped.load(Ordering::Relaxed),
                     "buffered_seconds": ring.span() as f64 / 1e7,
                     "buffered_mb": ring.bytes() as f64 / 1048576.0,
                     "audio_sources": sources,

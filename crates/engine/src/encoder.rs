@@ -22,12 +22,17 @@ pub struct EncoderConfig {
     pub fps: u32,
     pub bitrate_kbps: u32,
     pub gop_frames: u32,
+    /// Fastest preset: roughly 40 % less encoder time per frame at a small quality cost,
+    /// which the live replay buffer (encoding around the clock) wants and one-off exports don't.
+    pub favor_speed: bool,
 }
 
 pub struct EncodeJob {
     pub texture: Sendable<ID3D11Texture2D>,
     pub pts: i64,
     pub duration: i64,
+    /// Make this frame an IDR (only honoured when [`VideoEncoder::forces_keyframes`]).
+    pub keyframe: bool,
 }
 
 pub struct EncodedFrame {
@@ -39,6 +44,9 @@ pub struct EncodedFrame {
 pub struct VideoEncoder {
     thread: Option<JoinHandle<()>>,
     pub name: String,
+    /// The encoder accepts [`EncodeJob::keyframe`]; without it, keyframes come only from
+    /// the GOP length.
+    pub forces_keyframes: bool,
 }
 
 impl VideoEncoder {
@@ -53,7 +61,7 @@ impl VideoEncoder {
         on_frame: impl FnMut(EncodedFrame) + Send + 'static,
         on_error: impl FnOnce(anyhow::Error) + Send + 'static,
     ) -> Result<Self> {
-        let (init_tx, init_rx) = crossbeam_channel::bounded::<Result<String>>(1);
+        let (init_tx, init_rx) = crossbeam_channel::bounded::<Result<(String, bool)>>(1);
         let device = Sendable(device.clone());
         let thread = std::thread::Builder::new()
             .name("video-encoder".into())
@@ -61,7 +69,7 @@ impl VideoEncoder {
                 let _com = ComScope::init();
                 let mut session = match EncoderSession::new(device.get(), luid, &adapter_name, cfg) {
                     Ok(s) => {
-                        let _ = init_tx.send(Ok(s.name.clone()));
+                        let _ = init_tx.send(Ok((s.name.clone(), s.codec.is_some())));
                         s
                     }
                     Err(e) => {
@@ -74,12 +82,13 @@ impl VideoEncoder {
                     on_error(e);
                 }
             })?;
-        let name = init_rx
+        let (name, forces_keyframes) = init_rx
             .recv()
             .map_err(|_| anyhow!("encoder thread died during init"))??;
         Ok(Self {
             thread: Some(thread),
             name,
+            forces_keyframes,
         })
     }
 
@@ -125,6 +134,8 @@ struct EncoderSession {
     transform: IMFTransform,
     events: IMFMediaEventGenerator,
     _manager: IMFDXGIDeviceManager,
+    /// Set when the encoder takes per-frame keyframe requests.
+    codec: Option<ICodecAPI>,
     name: String,
     frames_out: u64,
 }
@@ -155,28 +166,39 @@ impl EncoderSession {
         unsafe { transform.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, manager.as_raw() as usize) }
             .context("encoder rejected the D3D11 device")?;
 
-        if let Ok(codec) = transform.cast::<ICodecAPI>() {
+        let codec = transform.cast::<ICodecAPI>().ok();
+        if let Some(codec) = &codec {
             set_codec_value(
-                &codec,
+                codec,
                 &CODECAPI_AVEncCommonRateControlMode,
                 VARIANT::from(eAVEncCommonRateControlMode_CBR.0 as u32),
                 "rate control",
             );
             set_codec_value(
-                &codec,
+                codec,
                 &CODECAPI_AVEncCommonMeanBitRate,
                 VARIANT::from(cfg.bitrate_kbps * 1000),
                 "bitrate",
             );
-            set_codec_value(&codec, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(cfg.gop_frames), "gop");
+            set_codec_value(codec, &CODECAPI_AVEncMPVGOPSize, VARIANT::from(cfg.gop_frames), "gop");
             set_codec_value(
-                &codec,
+                codec,
                 &CODECAPI_AVEncMPVDefaultBPictureCount,
                 VARIANT::from(0u32),
                 "b-frames",
             );
-            set_codec_value(&codec, &CODECAPI_AVLowLatencyMode, VARIANT::from(true), "low latency");
+            set_codec_value(codec, &CODECAPI_AVLowLatencyMode, VARIANT::from(true), "low latency");
+            if cfg.favor_speed {
+                // 0 = the fastest preset each vendor offers (on NVENC, 0-32 all map to it).
+                set_codec_value(
+                    codec,
+                    &CODECAPI_AVEncCommonQualityVsSpeed,
+                    VARIANT::from(0u32),
+                    "quality vs speed",
+                );
+            }
         }
+        let codec = codec.filter(|c| unsafe { c.IsSupported(&CODECAPI_AVEncVideoForceKeyFrame) }.is_ok());
 
         let size = ((cfg.width as u64) << 32) | cfg.height as u64;
         let rate = ((cfg.fps as u64) << 32) | 1;
@@ -211,6 +233,7 @@ impl EncoderSession {
             transform,
             events,
             _manager: manager,
+            codec,
             name,
             frames_out: 0,
         })
@@ -258,6 +281,13 @@ impl EncoderSession {
             sample.AddBuffer(&buffer)?;
             sample.SetSampleTime(job.pts)?;
             sample.SetSampleDuration(job.duration)?;
+            if job.keyframe
+                && let Some(codec) = &self.codec
+            {
+                codec
+                    .SetValue(&CODECAPI_AVEncVideoForceKeyFrame, &VARIANT::from(1u32))
+                    .context("force keyframe")?;
+            }
             self.transform
                 .ProcessInput(0, &sample, 0)
                 .context("encoder ProcessInput")?;

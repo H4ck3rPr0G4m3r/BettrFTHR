@@ -1,6 +1,10 @@
 //! Video pipeline: WGC capture → constant-rate ticker → GPU NV12 conversion → hardware
 //! encoder → replay ring. Timestamps are absolute QPC time (hns), so audio captured on the
 //! same clock lines up without any offset bookkeeping.
+//!
+//! The encoder is nearly all of the engine's GPU time, so ticks whose picture hasn't
+//! changed are not encoded (the previous frame simply lasts longer in the file), apart
+//! from a low-rate heartbeat and the half-second keyframes.
 
 use crate::capture::{BlankProbe, LatestFrame, MonitorCapture};
 use crate::clock::{self, HNS_PER_SEC};
@@ -22,6 +26,11 @@ use windows::Win32::System::Threading::{
 };
 
 const NV12_POOL: usize = 8;
+/// While the picture doesn't change, a frame is still encoded this often.
+const IDLE_FRAME_HNS: i64 = HNS_PER_SEC / 4;
+/// Longest time between keyframes, so clips still start within ±0.25 s of the request
+/// when frames are sparse. Matches the GOP length at full rate.
+const KEYFRAME_HNS: i64 = HNS_PER_SEC / 2;
 const MAX_REPLAY_BYTES: usize = 1536 << 20;
 /// A capture that has been completely black this long gets a fresh WGC session.
 const BLANK_REOPEN_AFTER_HNS: i64 = 3 * HNS_PER_SEC;
@@ -44,6 +53,8 @@ pub struct Stats {
     pub dropped: AtomicU64,
     pub encoded: AtomicU64,
     pub captured: AtomicU64,
+    /// Ticks not encoded because the picture hadn't changed.
+    pub skipped: AtomicU64,
 }
 
 pub struct Shared {
@@ -54,6 +65,9 @@ pub struct Shared {
     pub failed: AtomicBool,
     /// QPC time (hns) since which every sampled frame was blank; 0 while the picture is fine.
     pub blank_since: AtomicI64,
+    /// End of the newest tick skipped as unchanged: the newest frame is still on screen up
+    /// to here.
+    pub unchanged_until: AtomicI64,
 }
 
 pub struct VideoSnapshot {
@@ -84,9 +98,9 @@ impl VideoPipeline {
     pub fn start(monitor: Option<HMONITOR>, cfg: &VideoConfig) -> Result<Self> {
         let monitor = monitor.unwrap_or_else(d3d::primary_monitor);
         let gpu = d3d::create_for_monitor(monitor)?;
-        let capture = MonitorCapture::start(&gpu, monitor, cfg.cursor).context("start screen capture")?;
-        let (out_w, out_h) = output_size(capture.width, capture.height, cfg.target_height);
         let fps = cfg.fps.clamp(10, 240);
+        let capture = MonitorCapture::start(&gpu, monitor, cfg.cursor, fps).context("start screen capture")?;
+        let (out_w, out_h) = output_size(capture.width, capture.height, cfg.target_height);
 
         let src_tex = capture.latest.lock().0.tex.clone();
         let converter = Converter::new(
@@ -109,6 +123,7 @@ impl VideoPipeline {
             stats: Stats::default(),
             failed: AtomicBool::new(false),
             blank_since: AtomicI64::new(0),
+            unchanged_until: AtomicI64::new(0),
         });
 
         // Bounded so a stalled encoder drops frames instead of overwriting textures it still reads.
@@ -121,6 +136,7 @@ impl VideoPipeline {
             // Half-second GOPs: clip lengths land within ±0.25 s of the request, and the
             // editor can cut on keyframes at a fine enough step without re-encoding.
             gop_frames: (fps / 2).max(1),
+            favor_speed: true,
         };
         let on_frame_shared = shared.clone();
         let on_error_shared = shared.clone();
@@ -148,6 +164,11 @@ impl VideoPipeline {
             },
             move |_| on_error_shared.failed.store(true, Ordering::SeqCst),
         )?;
+        // Skipping frames needs keyframes placed by time; without them, encode every tick.
+        let skip_unchanged = encoder.forces_keyframes;
+        if !skip_unchanged {
+            tracing::warn!(encoder = %encoder.name, "encoder can't force keyframes; encoding every frame");
+        }
 
         let stop = Arc::new(AtomicBool::new(false));
         let ticker = {
@@ -163,7 +184,12 @@ impl VideoPipeline {
                 let converter = converter;
                 let mut probe = probe;
                 let (probe, ctx) = &mut probe.0;
-                if let Err(e) = run_ticker(&stop, &shared, &latest, &converter.0, probe, ctx, fps, tx) {
+                let cfg = TickerConfig {
+                    fps,
+                    gop_frames: enc_cfg.gop_frames,
+                    skip_unchanged,
+                };
+                if let Err(e) = run_ticker(&stop, &shared, &latest, &converter.0, probe, ctx, cfg, tx) {
                     tracing::error!("video ticker failed: {e:#}");
                     shared.failed.store(true, Ordering::SeqCst);
                 }
@@ -189,10 +215,11 @@ impl VideoPipeline {
 
     pub fn snapshot(&self, seconds: u32) -> Option<VideoSnapshot> {
         let (sps, pps) = self.shared.params.lock().clone()?;
-        let packets = self.shared.ring.lock().video_snapshot(seconds as i64 * HNS_PER_SEC);
-        if packets.is_empty() {
-            return None;
-        }
+        let mut packets = self.shared.ring.lock().video_snapshot(seconds as i64 * HNS_PER_SEC);
+        let last = packets.last_mut()?;
+        // The screen hasn't changed since the newest frame: it lasts up to the newest tick.
+        let unchanged_until = self.shared.unchanged_until.load(Ordering::Relaxed);
+        last.duration = last.duration.max(unchanged_until - last.pts);
         Some(VideoSnapshot {
             packets,
             sps,
@@ -259,6 +286,13 @@ impl Drop for VideoPipeline {
     }
 }
 
+struct TickerConfig {
+    fps: u32,
+    gop_frames: u32,
+    /// Don't encode ticks whose picture is unchanged (needs forced keyframes).
+    skip_unchanged: bool,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn run_ticker(
     stop: &AtomicBool,
@@ -267,19 +301,24 @@ fn run_ticker(
     converter: &Converter,
     probe: &mut BlankProbe,
     ctx: &ID3D11DeviceContext,
-    fps: u32,
+    cfg: TickerConfig,
     tx: crossbeam_channel::Sender<EncodeJob>,
 ) -> Result<()> {
     let timer = PreciseTimer::new()?;
-    let fps = fps as i64;
+    let fps = cfg.fps as i64;
     let t0 = clock::now_hns();
     let frame_time = |k: i64| t0 + k * HNS_PER_SEC / fps;
     let mut k: i64 = -1;
     let mut slot = 0usize;
     // Pool slot holding the newest converted picture. A tick with no new capture (static
-    // screen, game below the recording rate) re-sends it instead of converting the same
-    // picture again: identical frame for the encoder, no video-processor pass.
+    // screen, game below the recording rate) reuses it instead of converting the same
+    // picture again, and is skipped altogether unless a heartbeat or keyframe is due.
     let mut newest: Option<usize> = None;
+    // Last frame handed to the encoder, and the last keyframe asked for (or expected from
+    // the GOP length), to place keyframes by time once frames are sparse.
+    let mut last_sent: Option<i64> = None;
+    let mut last_key = i64::MIN / 2;
+    let mut since_key = 0u32;
     while !stop.load(Ordering::Relaxed) {
         timer.sleep_until(frame_time(k + 1));
         let target = (clock::now_hns() - t0) * fps / HNS_PER_SEC;
@@ -294,6 +333,7 @@ fn run_ticker(
         }
         k = target;
         shared.stats.ticks.fetch_add(1, Ordering::Relaxed);
+        let pts = frame_time(k);
         let src = {
             let mut l = latest.lock();
             if l.0.frames == 0 {
@@ -302,11 +342,14 @@ fn run_ticker(
             shared.stats.captured.store(l.0.frames, Ordering::Relaxed);
             let fresh = l.0.update(ctx);
             let src = match newest {
-                Some(s) if !fresh => s,
+                Some(s) if !fresh => {
+                    let due = last_sent.is_none_or(|t| pts - t >= IDLE_FRAME_HNS) || pts - last_key >= KEYFRAME_HNS;
+                    (!cfg.skip_unchanged || due).then_some(s)
+                }
                 _ => {
                     converter.convert(slot)?;
                     newest = Some(slot);
-                    slot
+                    Some(slot)
                 }
             };
             // Once a second: check the previous sample, queue the next.
@@ -325,16 +368,33 @@ fn run_ticker(
             }
             src
         };
-        let pts = frame_time(k);
+        let Some(src) = src else {
+            shared.stats.skipped.fetch_add(1, Ordering::Relaxed);
+            shared.unchanged_until.store(frame_time(k + 1), Ordering::Relaxed);
+            continue;
+        };
+        // At full rate the GOP length places keyframes every half second; once frames are
+        // sparse, time does. The counter mirrors the encoder's so the two don't double up.
+        let keyframe = cfg.skip_unchanged && since_key + 1 < cfg.gop_frames && pts - last_key >= KEYFRAME_HNS;
         let job = EncodeJob {
             texture: Sendable(converter.texture(src).clone()),
             pts,
             duration: frame_time(k + 1) - pts,
+            keyframe,
         };
         match tx.try_send(job) {
-            // A slot is rewritten only after the rest of the pool has been sent since.
-            Ok(()) if src == slot => slot = (slot + 1) % converter.pool_len(),
-            Ok(()) => {}
+            Ok(()) => {
+                // A slot is rewritten only after the rest of the pool has been sent since.
+                if src == slot {
+                    slot = (slot + 1) % converter.pool_len();
+                }
+                last_sent = Some(pts);
+                since_key += 1;
+                if keyframe || since_key >= cfg.gop_frames || last_key < 0 {
+                    last_key = pts;
+                    since_key = 0;
+                }
+            }
             Err(crossbeam_channel::TrySendError::Full(_)) => {
                 shared.stats.dropped.fetch_add(1, Ordering::Relaxed);
             }

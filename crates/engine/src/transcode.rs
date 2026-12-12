@@ -88,6 +88,7 @@ pub fn video(input: &Path, start: f64, end: f64, plan: &Plan, progress: &mut dyn
                 bitrate_kbps: plan.video_kbps,
                 // Exports aren't cut again losslessly: longer GOPs spend the bits on detail.
                 gop_frames: plan.fps * 2,
+                favor_speed: false,
             },
             rx,
             move |frame| {
@@ -155,6 +156,7 @@ pub fn video(input: &Path, start: f64, end: f64, plan: &Plan, progress: &mut dyn
                 texture: Sendable(dst.clone()),
                 pts: slot * period,
                 duration: period,
+                keyframe: false,
             })
             .map_err(|_| anyhow!("encoder stopped"))?;
             sent += 1;
@@ -171,6 +173,11 @@ pub fn video(input: &Path, start: f64, end: f64, plan: &Plan, progress: &mut dyn
     packets.sort_by_key(|p| p.pts);
     if packets.is_empty() || !packets[0].key {
         bail!("encoder output did not start with a keyframe ({} frames sent)", sent);
+    }
+    // Unchanged source frames weren't stored, so the last one may have to cover the slots
+    // after it, up to where the audio ends.
+    if let Some(last) = packets.last_mut() {
+        last.duration = last.duration.max(slots * period - last.pts);
     }
     Ok(Encoded { packets, sps, pps })
 }

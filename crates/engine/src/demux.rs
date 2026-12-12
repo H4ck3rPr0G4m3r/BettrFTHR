@@ -47,6 +47,17 @@ impl Track {
     pub fn duration_secs(&self) -> f64 {
         self.samples.last().map_or(0.0, |s| (s.pts + s.duration as u64) as f64 / self.timescale as f64)
     }
+
+    /// Frame rate the video was recorded at. Unchanged frames aren't stored (a frame lasts
+    /// until the next one), so this is the shortest frame, not frames per second.
+    pub fn nominal_fps(&self) -> f64 {
+        let shortest = self.samples.iter().rev().skip(1).map(|s| s.duration).filter(|&d| d > 0).min();
+        match shortest {
+            // ±1 tick of rounding in the timestamps; recording rates are whole numbers.
+            Some(d) => (self.timescale as f64 / d as f64).round(),
+            None => self.samples.len() as f64 / self.duration_secs().max(0.001),
+        }
+    }
 }
 
 pub struct Mp4 {
