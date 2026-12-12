@@ -62,8 +62,16 @@ Key decisions (and why):
 - **Separate engine process.** If the engine dies, the app restarts it and the UI survives;
   hotkeys live in the engine so a hung UI never costs a clip.
 - **Frames never leave the GPU.** Capture texture → video processor → hardware encoder.
-- **Constant frame rate tick** (OBS-style): the latest captured frame is encoded every tick,
-  duplicated when the screen is static. Fixed 0.5 s GOP: a clip starts at the keyframe closest to the requested length (±0.25 s, so "30 s" means 30 s) and the editor can cut on keyframes without re-encoding.
+- **Constant-rate tick, unchanged frames skipped**: the latest captured frame is encoded on
+  a fixed tick, but a tick with no new picture isn't encoded (the previous frame lasts longer
+  in the file), apart from a 4 Hz heartbeat. The hardware encoder is nearly all of the
+  engine's GPU time, so a static desktop costs ~1/15 of a full-rate game. The live encoder
+  also runs its fastest preset (~40 % less encoder time per frame). Keyframes every 0.5 s,
+  placed by time: a clip starts at the keyframe closest to the requested length (±0.25 s, so
+  "30 s" means 30 s) and the editor can cut on keyframes without re-encoding.
+- **Capture paced to the recording rate**: WGC's default 16 ms minimum gap rounds up to
+  every 2nd refresh at 72 Hz (36 fps) or every 3rd at 144 Hz (48 fps), so 60 fps clips
+  repeated frames. The session's minimum gap is set to 0.45 of a tick instead.
 - **No B-frames** → PTS == DTS, trivial muxing.
 - **One clock (QPC) for everything.** Video ticks and audio packets are stamped on QPC.
   Audio is written to a continuous timeline: gaps (WASAPI loopback goes quiet when nothing

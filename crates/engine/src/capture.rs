@@ -10,6 +10,11 @@
 //! is recreated. Seen with VALORANT after hours of uptime. [`BlankProbe`] spots that state
 //! and [`MonitorCapture::reopen`] swaps in a fresh session that writes into the same
 //! texture, so the converter, the encoder and the replay buffer carry on untouched.
+//!
+//! WGC's own pacing (a 16 ms minimum gap by default) rounds up to whole refreshes: on a
+//! 72 Hz monitor that is every 2nd refresh, 36 fps, on 144 Hz 48 fps, so a 60 fps recording
+//! repeats frames. On Windows 11 24H2+ the gap is set from the recording rate instead
+//! (see [`min_update_interval`]).
 
 use crate::clock;
 use crate::d3d::{Gpu, Sendable};
@@ -17,7 +22,7 @@ use anyhow::{Context, Result};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use windows::Foundation::TypedEventHandler;
+use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{
     Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
@@ -99,6 +104,7 @@ pub struct MonitorCapture {
     session: Option<Session>,
     monitor: HMONITOR,
     cursor: bool,
+    fps: u32,
     pub latest: Latest,
     /// Set when the source size changes or the source disappears; the pipeline must be rebuilt.
     pub size_changed: Arc<AtomicBool>,
@@ -130,7 +136,7 @@ fn monitor_item(monitor: HMONITOR) -> Result<GraphicsCaptureItem> {
 }
 
 impl MonitorCapture {
-    pub fn start(gpu: &Gpu, monitor: HMONITOR, cursor: bool) -> Result<Self> {
+    pub fn start(gpu: &Gpu, monitor: HMONITOR, cursor: bool, fps: u32) -> Result<Self> {
         let item = monitor_item(monitor)?;
         let size = item.Size()?;
         let (width, height) = (size.Width.max(2) as u32, size.Height.max(2) as u32);
@@ -143,12 +149,13 @@ impl MonitorCapture {
             pending: None,
         })));
         let size_changed = Arc::new(AtomicBool::new(false));
-        let session = open_session(gpu, &item, cursor, &latest, &size_changed)?;
+        let session = open_session(gpu, &item, cursor, fps, &latest, &size_changed)?;
         tracing::info!(width, height, "monitor capture started");
         Ok(Self {
             session: Some(session),
             monitor,
             cursor,
+            fps,
             latest,
             size_changed,
             width,
@@ -166,7 +173,7 @@ impl MonitorCapture {
         if size.Width.max(2) as u32 != self.width || size.Height.max(2) as u32 != self.height {
             self.size_changed.store(true, Ordering::SeqCst);
         }
-        self.session = Some(open_session(gpu, &item, self.cursor, &self.latest, &self.size_changed)?);
+        self.session = Some(open_session(gpu, &item, self.cursor, self.fps, &self.latest, &self.size_changed)?);
         Ok(())
     }
 }
@@ -178,10 +185,22 @@ impl Drop for MonitorCapture {
     }
 }
 
+/// Shortest gap WGC leaves between frames for a recording at `fps`. Frames arrive on
+/// refreshes, so the gap actually seen is the first whole number of refreshes at or above
+/// this; at 0.45 of a tick that is still shorter than a tick at any refresh rate (60 fps:
+/// 72 Hz and 120 Hz keep every refresh, 144 Hz every 2nd = 72 fps, 240 Hz every 2nd = 120).
+/// Below ~26 fps it is longer than WGC's default and saves DWM copies.
+fn min_update_interval(fps: u32) -> TimeSpan {
+    TimeSpan {
+        Duration: clock::HNS_PER_SEC * 45 / 100 / fps.max(1) as i64,
+    }
+}
+
 fn open_session(
     gpu: &Gpu,
     item: &GraphicsCaptureItem,
     cursor: bool,
+    fps: u32,
     latest: &Latest,
     size_changed: &Arc<AtomicBool>,
 ) -> Result<Session> {
@@ -240,6 +259,10 @@ fn open_session(
     ))?;
     let session = pool.CreateCaptureSession(item)?;
     let _ = session.SetIsCursorCaptureEnabled(cursor);
+    // Windows 11 24H2+; older builds keep WGC's default pacing.
+    if let Err(e) = session.SetMinUpdateInterval(min_update_interval(fps)) {
+        tracing::debug!("SetMinUpdateInterval unsupported: {e}");
+    }
     // Windows 11+: no yellow capture border. Older builds reject this; harmless.
     if let Err(e) = session.SetIsBorderRequired(false) {
         tracing::debug!("SetIsBorderRequired unsupported: {e}");

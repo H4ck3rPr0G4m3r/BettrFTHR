@@ -140,7 +140,7 @@ pub fn probe(path: &Path) -> Result<Probe> {
     let ts = v.timescale as f64;
     let duration = v.duration_secs();
     let keyframes = v.samples.iter().filter(|s| s.key).map(|s| s.pts as f64 / ts).collect();
-    let fps = if duration > 0.0 { v.samples.len() as f64 / duration } else { 0.0 };
+    let fps = if duration > 0.0 { v.nominal_fps() } else { 0.0 };
     let (width, height) = (v.width, v.height);
     let (mix, sources) = layout(&m);
 
@@ -196,7 +196,7 @@ pub fn inspect(path: &Path) -> Result<Inspect> {
         duration,
         width: v.width,
         height: v.height,
-        fps: v.samples.len() as f64 / duration.max(0.001),
+        fps: v.nominal_fps(),
         kbps: bytes as f64 * 8.0 / 1000.0 / duration.max(0.001),
         compressed: v.name == mp4::COMPRESSED_VIDEO,
     })
@@ -315,7 +315,7 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
     let ts = v.timescale as u64;
     let secs = |pts: u64| pts as f64 / ts as f64;
     let src_duration = v.duration_secs();
-    let src_fps = (v.samples.len() as f64 / src_duration.max(0.001)).round().max(1.0) as u32;
+    let src_fps = v.nominal_fps().round().max(1.0) as u32;
 
     // Lossless selection: from the keyframe at or before the start to the end.
     let start_idx = v

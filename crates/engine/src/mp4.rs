@@ -99,7 +99,8 @@ pub fn write_mp4_with(
         let start = to_vts(p.pts);
         let dur = match video.packets.get(i + 1) {
             Some(next) => (to_vts(next.pts).saturating_sub(start)).max(1) as u32,
-            None => nominal,
+            // Longer than a frame when the screen stayed unchanged up to the save.
+            None => (to_vts(p.pts + p.duration).saturating_sub(start) as u32).max(nominal),
         };
         vt.sizes.push(match &source {
             Some(src) => *src.sizes.get(i).context("video size missing")?,

@@ -64,8 +64,16 @@ impl PacketRing {
     }
 
     pub fn push(&mut self, p: Packet) {
-        if self.gop_trim && self.packets.is_empty() && !p.key {
-            return; // never start a video ring on a non-keyframe
+        if self.gop_trim {
+            if self.packets.is_empty() && !p.key {
+                return; // never start a video ring on a non-keyframe
+            }
+            // Unchanged frames aren't encoded: a frame lasts until the next one arrives.
+            if let Some(prev) = self.packets.back_mut()
+                && p.pts > prev.pts
+            {
+                prev.duration = p.pts - prev.pts;
+            }
         }
         self.bytes += p.data.len();
         self.packets.push_back(p);
@@ -156,6 +164,18 @@ mod tests {
         assert!((end - snap[0].pts - 120).abs() <= 25, "within half a GOP of the request");
         let snap = r.video_snapshot(0);
         assert_eq!(snap[0].pts, 950, "0 = latest keyframe");
+    }
+
+    #[test]
+    fn video_frames_last_until_the_next_one() {
+        let mut r = PacketRing::video(1000, usize::MAX);
+        r.push(pkt(0, true));
+        r.push(pkt(10, false));
+        r.push(pkt(250, false)); // nothing changed on screen for 24 ticks
+        let snap = r.video_snapshot(1000);
+        let durations: Vec<i64> = snap.iter().map(|p| p.duration).collect();
+        assert_eq!(durations, [10, 240, 10]);
+        assert_eq!(r.span(), 260);
     }
 
     #[test]
