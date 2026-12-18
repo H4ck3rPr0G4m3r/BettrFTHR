@@ -38,7 +38,9 @@ fn find_decoder() -> Result<IMFTransform> {
             s.take();
         }
         CoTaskMemFree(Some(ptr as *const _));
-        Ok(first.ok_or_else(|| anyhow!("AAC decoder activate missing"))?.ActivateObject()?)
+        Ok(first
+            .ok_or_else(|| anyhow!("AAC decoder activate missing"))?
+            .ActivateObject()?)
     }
 }
 
@@ -78,9 +80,9 @@ impl AacDecoder {
             }
             let (out, float) = chosen.context("AAC decoder offers no PCM output")?;
             let channels = out.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS).unwrap_or(channels);
-            transform
-                .SetOutputType(0, &out, 0)
-                .with_context(|| format!("AAC decoder SetOutputType (asc {asc:02x?}, {sample_rate} Hz, {channels} ch)"))?;
+            transform.SetOutputType(0, &out, 0).with_context(|| {
+                format!("AAC decoder SetOutputType (asc {asc:02x?}, {sample_rate} Hz, {channels} ch)")
+            })?;
 
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
             transform.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;

@@ -98,7 +98,11 @@ pub fn scan(root: &Path, cache: &Path) -> Vec<Clip> {
                 .and_then(|b| serde_json::from_slice::<Meta>(&b).ok())
                 .map(|m| m.duration);
             Some(Clip {
-                kind: if title.contains("Recording") { "recording" } else { "clip" },
+                kind: if title.contains("Recording") {
+                    "recording"
+                } else {
+                    "clip"
+                },
                 title,
                 game,
                 bytes,
@@ -129,7 +133,10 @@ pub fn store_thumb(clip: &Path, cache: &Path, jpeg: &[u8], duration: f64) -> any
     let key = cache_key(clip, bytes, modified);
     let thumb = cache.join(format!("{key}.jpg"));
     std::fs::write(&thumb, jpeg)?;
-    std::fs::write(cache.join(format!("{key}.json")), serde_json::to_vec(&Meta { duration })?)?;
+    std::fs::write(
+        cache.join(format!("{key}.json")),
+        serde_json::to_vec(&Meta { duration })?,
+    )?;
     Ok(thumb)
 }
 
@@ -142,7 +149,10 @@ pub fn cache_path(clip: &Path, cache: &Path, suffix: &str) -> Option<PathBuf> {
 /// `<dir>/<title> (edit).mp4`, numbered if taken.
 pub fn edit_path(original: &Path) -> PathBuf {
     let dir = original.parent().unwrap_or(Path::new("."));
-    let stem = original.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let stem = original
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default();
     let stem = stem.trim_end_matches(" (edit)").to_owned();
     let mut p = dir.join(format!("{stem} (edit).mp4"));
     let mut n = 2;
@@ -198,7 +208,10 @@ pub fn recycle(paths: &[PathBuf]) -> anyhow::Result<()> {
         ..Default::default()
     };
     let rc = unsafe { SHFileOperationW(&mut op) };
-    anyhow::ensure!(rc == 0 && !op.fAnyOperationsAborted.as_bool(), "could not move to the Recycle Bin ({rc})");
+    anyhow::ensure!(
+        rc == 0 && !op.fAnyOperationsAborted.as_bool(),
+        "could not move to the Recycle Bin ({rc})"
+    );
     Ok(())
 }
 

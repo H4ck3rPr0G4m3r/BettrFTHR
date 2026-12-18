@@ -78,7 +78,12 @@ pub fn export(job: &ExportJob, job_file: &Path, progress: impl FnMut(f64)) -> Re
 }
 
 /// `background`: below-normal priority, for work nobody waits on (storage cleanup).
-pub fn export_with(job: &ExportJob, job_file: &Path, background: bool, mut progress: impl FnMut(f64)) -> Result<Value, String> {
+pub fn export_with(
+    job: &ExportJob,
+    job_file: &Path,
+    background: bool,
+    mut progress: impl FnMut(f64),
+) -> Result<Value, String> {
     const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
     std::fs::write(job_file, serde_json::to_vec(job).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
     let flags = CREATE_NO_WINDOW | if background { BELOW_NORMAL_PRIORITY_CLASS } else { 0 };
@@ -100,7 +105,9 @@ pub fn export_with(job: &ExportJob, job_file: &Path, background: bool, mut progr
     let mut result = None;
     for line in BufReader::new(stdout).lines() {
         let Ok(line) = line else { break };
-        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            continue;
+        };
         match v.get("event").and_then(|e| e.as_str()) {
             Some("progress") => progress(v.get("p").and_then(|p| p.as_f64()).unwrap_or(0.0)),
             Some("exported") => result = v.get("result").cloned(),

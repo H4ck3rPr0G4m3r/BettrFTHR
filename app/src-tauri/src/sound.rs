@@ -33,7 +33,6 @@ pub enum Style {
     Tick,
 }
 
-
 const RATE: u32 = 48_000;
 
 fn secs(n: usize) -> f32 {
@@ -211,7 +210,11 @@ pub fn play(cue: Cue, style: Style, volume: f32) {
     let buf = Arc::new(wav(cue, style, volume));
     let mut slot = PLAYING.lock();
     unsafe {
-        let _ = PlaySoundW(PCWSTR(buf.as_ptr() as *const u16), None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT);
+        let _ = PlaySoundW(
+            PCWSTR(buf.as_ptr() as *const u16),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_NODEFAULT,
+        );
     }
     *slot = Some(buf); // the old buffer is dropped only now, after playback switched over
 }
@@ -228,8 +231,10 @@ mod tests {
             for cue in [Cue::Saved, Cue::RecordStart, Cue::RecordStop] {
                 let w = wav(cue, style, 1.0);
                 assert_eq!(&w[..4], b"RIFF");
-                let samples: Vec<i16> =
-                    w[44..].chunks_exact(2).map(|c| i16::from_le_bytes([c[0], c[1]])).collect();
+                let samples: Vec<i16> = w[44..]
+                    .chunks_exact(2)
+                    .map(|c| i16::from_le_bytes([c[0], c[1]]))
+                    .collect();
                 let secs = samples.len() as f32 / RATE as f32;
                 assert!(secs < 0.8, "{style:?} {cue:?} is {secs} s");
                 let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();
@@ -245,7 +250,11 @@ mod tests {
     fn dump_sounds() {
         let dir = std::path::PathBuf::from(std::env::var("SOUND_DIR").unwrap_or_else(|_| ".".into()));
         for style in ALL {
-            std::fs::write(dir.join(format!("saved-{style:?}.wav").to_lowercase()), wav(Cue::Saved, style, 1.0)).unwrap();
+            std::fs::write(
+                dir.join(format!("saved-{style:?}.wav").to_lowercase()),
+                wav(Cue::Saved, style, 1.0),
+            )
+            .unwrap();
         }
         std::fs::write(dir.join("record-start.wav"), wav(Cue::RecordStart, Style::Glass, 1.0)).unwrap();
         std::fs::write(dir.join("record-stop.wav"), wav(Cue::RecordStop, Style::Glass, 1.0)).unwrap();

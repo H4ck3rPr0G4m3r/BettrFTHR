@@ -17,8 +17,8 @@ mod hotkey;
 mod mp4;
 mod pipeline;
 mod recording;
-mod transcode;
 mod ring;
+mod transcode;
 
 use anyhow::{Context, Result};
 use audio::{AudioConfig, AudioEngine, SourceKind, SourceSpec};
@@ -239,7 +239,10 @@ fn sweep_stale_temp(dir: &Path, depth: u32) {
             }
             continue;
         }
-        let name = path.file_name().map(|n| n.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
         if !(name.ends_with(".mp4.tmp") || name.ends_with(".compressing")) {
             continue;
         }

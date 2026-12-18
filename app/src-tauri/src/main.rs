@@ -270,7 +270,10 @@ async fn export_clip(app: AppHandle, state: State<'_, AppState>, req: ExportRequ
     // Unique per export: concurrent exports must not overwrite each other's job file.
     static JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let seq = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
-    let job_file = state.paths.exports.join(format!("job-{}-{seq}.json", std::process::id()));
+    let job_file = state
+        .paths
+        .exports
+        .join(format!("job-{}-{seq}.json", std::process::id()));
     let h = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         editor::export(&job, &job_file, |p| {
@@ -465,8 +468,15 @@ fn main() {
                         // (webview destroyed) it would be invisible, so notify natively.
                         if h.get_webview_window("main").is_none() {
                             use tauri_plugin_notification::NotificationExt;
-                            let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("Something went wrong");
-                            let title = if kind == "error" { "BettrFTHR error" } else { "BettrFTHR warning" };
+                            let msg = v
+                                .get("message")
+                                .and_then(|m| m.as_str())
+                                .unwrap_or("Something went wrong");
+                            let title = if kind == "error" {
+                                "BettrFTHR error"
+                            } else {
+                                "BettrFTHR warning"
+                            };
                             let _ = h.notification().builder().title(title).body(msg).show();
                         }
                         return;

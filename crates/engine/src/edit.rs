@@ -28,7 +28,9 @@ const FADE: f64 = 0.012;
 /// The editable sources: the per-source tracks, or the only audio track if there are none.
 /// Returns (mix track index, source track indexes).
 fn layout(m: &Mp4) -> (Option<usize>, Vec<usize>) {
-    let audio: Vec<usize> = (0..m.tracks.len()).filter(|&i| m.tracks[i].kind == Kind::Audio).collect();
+    let audio: Vec<usize> = (0..m.tracks.len())
+        .filter(|&i| m.tracks[i].kind == Kind::Audio)
+        .collect();
     match audio.len() {
         0 => (None, vec![]),
         1 => (None, audio),
@@ -189,7 +191,11 @@ pub struct Inspect {
 /// Header facts only (no decoding), fast enough to run over a whole library.
 pub fn inspect(path: &Path) -> Result<Inspect> {
     let m = Mp4::open(path)?;
-    let v = m.tracks.iter().find(|t| t.kind == Kind::Video).context("no video track")?;
+    let v = m
+        .tracks
+        .iter()
+        .find(|t| t.kind == Kind::Video)
+        .context("no video track")?;
     let duration = v.duration_secs();
     let bytes = std::fs::metadata(path)?.len();
     Ok(Inspect {
@@ -310,7 +316,11 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
         bail!("the cut is empty");
     }
     let mut m = Mp4::open(&job.input)?;
-    let vi = m.tracks.iter().position(|t| t.kind == Kind::Video).context("no video track")?;
+    let vi = m
+        .tracks
+        .iter()
+        .position(|t| t.kind == Kind::Video)
+        .context("no video track")?;
     let v = &m.tracks[vi];
     let ts = v.timescale as u64;
     let secs = |pts: u64| pts as f64 / ts as f64;
@@ -338,7 +348,11 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
 
     let (_, sources) = layout(&m);
     let keep = job.keep_sources && sources.len() > 1;
-    let audio_tracks = if sources.is_empty() { 0 } else { 1 + if keep { sources.len() } else { 0 } };
+    let audio_tracks = if sources.is_empty() {
+        0
+    } else {
+        1 + if keep { sources.len() } else { 0 }
+    };
 
     // Too big for the upload limit as a lossless cut? Then re-encode, frame-accurately.
     let lossless_bytes: u64 = sel.iter().map(|s| s.size as u64).sum::<u64>()
@@ -367,10 +381,22 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
     let f0 = (t0 * RATE as f64).round() as u64;
     let total = ((t1 - t0) * RATE as f64).round() as u64;
     let edits: Vec<SourceEdit> = (0..sources.len())
-        .map(|i| job.sources.get(i).cloned().unwrap_or(SourceEdit { gain: 1.0, mutes: vec![] }))
+        .map(|i| {
+            job.sources.get(i).cloned().unwrap_or(SourceEdit {
+                gain: 1.0,
+                mutes: vec![],
+            })
+        })
         .collect();
-    let mut streams = sources.iter().map(|&ti| Stream::open(&m, ti, f0)).collect::<Result<Vec<_>>>()?;
-    let mut mix_enc = if sources.is_empty() { None } else { Some(Encoded::new()?) };
+    let mut streams = sources
+        .iter()
+        .map(|&ti| Stream::open(&m, ti, f0))
+        .collect::<Result<Vec<_>>>()?;
+    let mut mix_enc = if sources.is_empty() {
+        None
+    } else {
+        Some(Encoded::new()?)
+    };
     let mut src_enc = if keep {
         (0..sources.len()).map(|_| Encoded::new()).collect::<Result<Vec<_>>>()?
     } else {
@@ -409,7 +435,10 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
         Some(e) => e.finish(total)?,
         None => Vec::new(),
     };
-    let src_packets = src_enc.into_iter().map(|e| e.finish(total)).collect::<Result<Vec<_>>>()?;
+    let src_packets = src_enc
+        .into_iter()
+        .map(|e| e.finish(total))
+        .collect::<Result<Vec<_>>>()?;
     let mut tracks = Vec::new();
     if !mix_packets.is_empty() {
         tracks.push(mp4::AudioTrack {
@@ -440,7 +469,11 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
             let stats = mp4::write_mp4(
                 &job.output,
                 &mp4::VideoTrack {
-                    name: if job.compressed || was_compressed { mp4::COMPRESSED_VIDEO } else { mp4::VIDEO },
+                    name: if job.compressed || was_compressed {
+                        mp4::COMPRESSED_VIDEO
+                    } else {
+                        mp4::VIDEO
+                    },
                     width: plan.width,
                     height: plan.height,
                     fps: plan.fps,
@@ -453,7 +486,10 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
             attempt += 1;
             if stats.bytes <= limit || attempt >= 3 {
                 if stats.bytes > limit {
-                    bail!("could not get the clip under {} MB; trim it shorter", limit / 1024 / 1024);
+                    bail!(
+                        "could not get the clip under {} MB; trim it shorter",
+                        limit / 1024 / 1024
+                    );
                 }
                 break (stats, Some(plan));
             }
@@ -482,7 +518,11 @@ pub fn export(job: &ExportJob, progress: &mut dyn FnMut(&str, f64)) -> Result<Ex
         let stats = mp4::write_mp4_with(
             &job.output,
             &mp4::VideoTrack {
-                name: if was_compressed { mp4::COMPRESSED_VIDEO } else { mp4::VIDEO },
+                name: if was_compressed {
+                    mp4::COMPRESSED_VIDEO
+                } else {
+                    mp4::VIDEO
+                },
                 width,
                 height,
                 fps: src_fps,
@@ -551,7 +591,10 @@ mod tests {
                 .fold((0, 0f32), |b, (i, &x)| if x > b.1 { (i, x) } else { b });
             let found = lo + pos;
             let off = found as i64 - c as i64;
-            assert!(off.abs() <= 12, "click at {c} decoded at {found} (offset {off} samples)");
+            assert!(
+                off.abs() <= 12,
+                "click at {c} decoded at {found} (offset {off} samples)"
+            );
         }
     }
 

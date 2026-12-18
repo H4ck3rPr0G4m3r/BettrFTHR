@@ -269,7 +269,16 @@ mod tests {
     fn engine_config_has_only_engine_fields() {
         let c = Settings::default().engine_config();
         let keys: Vec<_> = c.as_object().unwrap().keys().cloned().collect();
-        for k in ["out_dir", "replay_seconds", "fps", "bitrate_kbps", "height", "cursor", "hotkeys", "audio"] {
+        for k in [
+            "out_dir",
+            "replay_seconds",
+            "fps",
+            "bitrate_kbps",
+            "height",
+            "cursor",
+            "hotkeys",
+            "audio",
+        ] {
             assert!(keys.contains(&k.to_string()), "{k}");
         }
         assert_eq!(keys.len(), 8);

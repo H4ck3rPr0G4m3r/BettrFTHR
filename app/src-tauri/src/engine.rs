@@ -69,7 +69,9 @@ impl Engine {
             recording: None,
             recording_since: None,
             game: None,
-            last_error: exe.is_none().then(|| "bettr-engine.exe was not found next to the app".to_string()),
+            last_error: exe
+                .is_none()
+                .then(|| "bettr-engine.exe was not found next to the app".to_string()),
             restarts: 0,
         }));
         let sup = Supervisor {
@@ -162,7 +164,9 @@ impl Supervisor {
         self.publish();
         // Lets the tray-mode listener raise a native notification.
         if let (Phase::Crashed, Some(message)) = (phase, error) {
-            let _ = self.app.emit("engine-event", json!({"event": "error", "message": message}));
+            let _ = self
+                .app
+                .emit("engine-event", json!({"event": "error", "message": message}));
         }
     }
 
@@ -213,7 +217,10 @@ impl Supervisor {
                         let why = self.last_log_error().unwrap_or_else(|| status.to_string());
                         self.set_phase(
                             Phase::Crashed,
-                            Some(format!("capture engine stopped: {why}. Retrying in {}s.", delay.as_secs())),
+                            Some(format!(
+                                "capture engine stopped: {why}. Retrying in {}s.",
+                                delay.as_secs()
+                            )),
                         );
                     }
                     Ok(None) => {
@@ -248,7 +255,10 @@ impl Supervisor {
                         tracing::error!("engine start failed: {e:#}");
                         crashes_in_row += 1;
                         next_start = Instant::now() + Duration::from_secs(5);
-                        self.set_phase(Phase::Crashed, Some(format!("could not start the capture engine: {e:#}")));
+                        self.set_phase(
+                            Phase::Crashed,
+                            Some(format!("could not start the capture engine: {e:#}")),
+                        );
                     }
                 }
             }
@@ -338,7 +348,8 @@ fn read_events(
                     s.last_error = None;
                     // A fresh engine doesn't know the current game yet.
                     if let (Some(game), Some(pipe)) = (s.game.clone(), stdin.lock().as_mut()) {
-                        let _ = writeln!(pipe, "{}", json!({"cmd": "set_game", "game": game})).and_then(|_| pipe.flush());
+                        let _ =
+                            writeln!(pipe, "{}", json!({"cmd": "set_game", "game": game})).and_then(|_| pipe.flush());
                     }
                 }
                 "status" => {
@@ -372,6 +383,10 @@ pub fn find_exe() -> Option<PathBuf> {
     let beside = dir.join("bettr-engine.exe");
     let release = dir.join("..").join("release").join("bettr-engine.exe");
     // A debug engine is far too slow to judge capture by; dev builds of the app prefer release.
-    let order = if cfg!(debug_assertions) { [release, beside] } else { [beside, release] };
+    let order = if cfg!(debug_assertions) {
+        [release, beside]
+    } else {
+        [beside, release]
+    };
     order.into_iter().find(|p| p.is_file())
 }
