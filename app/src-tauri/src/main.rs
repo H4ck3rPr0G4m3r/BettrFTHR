@@ -267,7 +267,10 @@ async fn export_clip(app: AppHandle, state: State<'_, AppState>, req: ExportRequ
         // Decimal MB, a little under Discord's MiB limits, to stay on the safe side.
         fit_bytes: discord.then(|| state.settings.lock().discord_limit_mb as u64 * 1_000_000),
     };
-    let job_file = state.paths.exports.join(format!("job-{}.json", std::process::id()));
+    // Unique per export: concurrent exports must not overwrite each other's job file.
+    static JOB_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = JOB_SEQ.fetch_add(1, Ordering::Relaxed);
+    let job_file = state.paths.exports.join(format!("job-{}-{seq}.json", std::process::id()));
     let h = app.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
         editor::export(&job, &job_file, |p| {
@@ -383,6 +386,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--minimized"]),
@@ -455,6 +459,17 @@ fn main() {
                     };
                     if matches!(kind, "clip_saved" | "recording_stopped") {
                         h.state::<AppState>().storage.kick();
+                    }
+                    if matches!(kind, "error" | "warning") {
+                        // The in-app toast covers it while the window is open; in the tray
+                        // (webview destroyed) it would be invisible, so notify natively.
+                        if h.get_webview_window("main").is_none() {
+                            use tauri_plugin_notification::NotificationExt;
+                            let msg = v.get("message").and_then(|m| m.as_str()).unwrap_or("Something went wrong");
+                            let title = if kind == "error" { "BettrFTHR error" } else { "BettrFTHR warning" };
+                            let _ = h.notification().builder().title(title).body(msg).show();
+                        }
+                        return;
                     }
                     let cue = match kind {
                         "clip_saved" => sound::Cue::Saved,
