@@ -173,7 +173,14 @@ impl MonitorCapture {
         if size.Width.max(2) as u32 != self.width || size.Height.max(2) as u32 != self.height {
             self.size_changed.store(true, Ordering::SeqCst);
         }
-        self.session = Some(open_session(gpu, &item, self.cursor, self.fps, &self.latest, &self.size_changed)?);
+        self.session = Some(open_session(
+            gpu,
+            &item,
+            self.cursor,
+            self.fps,
+            &self.latest,
+            &self.size_changed,
+        )?);
         Ok(())
     }
 }

@@ -17,8 +17,8 @@ mod hotkey;
 mod mp4;
 mod pipeline;
 mod recording;
-mod transcode;
 mod ring;
+mod transcode;
 
 use anyhow::{Context, Result};
 use audio::{AudioConfig, AudioEngine, SourceKind, SourceSpec};

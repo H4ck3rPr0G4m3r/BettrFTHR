@@ -452,7 +452,11 @@ pub fn meter(spec: &SourceSpec, secs: u32) -> Result<()> {
     unsafe {
         let vol: windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume =
             resolve_device(spec)?.Activate(CLSCTX_ALL, None)?;
-        println!("windows: muted={} volume={:.0}%", vol.GetMute()?.as_bool(), vol.GetMasterVolumeLevelScalar()? * 100.0);
+        println!(
+            "windows: muted={} volume={:.0}%",
+            vol.GetMute()?.as_bool(),
+            vol.GetMasterVolumeLevelScalar()? * 100.0
+        );
     }
     let end = clock::now_hns() + secs as i64 * HNS_PER_SEC;
     let mut next = clock::now_hns() + HNS_PER_SEC;
@@ -463,7 +467,8 @@ pub fn meter(spec: &SourceSpec, secs: u32) -> Result<()> {
             while src.capture.GetNextPacketSize()? > 0 {
                 let mut data = std::ptr::null_mut();
                 let (mut frames, mut flags, mut qpc) = (0u32, 0u32, 0u64);
-                src.capture.GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
+                src.capture
+                    .GetBuffer(&mut data, &mut frames, &mut flags, None, Some(&mut qpc))?;
                 let now = clock::now_hns();
                 if flags & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || data.is_null() {
                     silent += 1;

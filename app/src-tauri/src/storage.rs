@@ -96,7 +96,10 @@ impl Storage {
 }
 
 fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
 
 fn publish(app: &AppHandle, status: &Mutex<Status>, f: impl FnOnce(&mut Status)) {
@@ -152,12 +155,14 @@ fn run(ops: &mut impl Ops, mut list: Vec<Clip>, mut used: u64, limit: u64) -> Ou
         }
         if cfg.compress {
             let window = list.len().min(cfg.compress_oldest.max(1) as usize);
-            let next = (0..window).find(|&i| !done.contains(&list[i].path) && {
-                let ok = ops.can_compress(&list[i]);
-                if !ok {
-                    done.insert(list[i].path.clone());
+            let next = (0..window).find(|&i| {
+                !done.contains(&list[i].path) && {
+                    let ok = ops.can_compress(&list[i]);
+                    if !ok {
+                        done.insert(list[i].path.clone());
+                    }
+                    ok
                 }
-                ok
             });
             if let Some(i) = next {
                 // Recycling a clip that could still be compressed (once the game closes)
@@ -188,13 +193,14 @@ fn run(ops: &mut impl Ops, mut list: Vec<Clip>, mut used: u64, limit: u64) -> Ou
             1
         } else {
             let mut freed = 0;
-            list.iter().take_while(|c| {
-                let need = used - freed > limit;
-                freed += c.bytes;
-                need
-            })
-            .count()
-            .max(1)
+            list.iter()
+                .take_while(|c| {
+                    let need = used - freed > limit;
+                    freed += c.bytes;
+                    need
+                })
+                .count()
+                .max(1)
         };
         let batch: Vec<Clip> = list.drain(..take.min(list.len())).collect();
         let paths: Vec<PathBuf> = batch.iter().map(|c| c.path.clone()).collect();
@@ -254,7 +260,9 @@ impl Ops for RealOps<'_> {
             Some((p, i)) if p == c.path => i,
             _ => editor::inspect(&c.path)?,
         };
-        publish(self.app, self.status, |s| s.busy = Some(format!("Compressing {}", c.title)));
+        publish(self.app, self.status, |s| {
+            s.busy = Some(format!("Compressing {}", c.title))
+        });
         let res = compress(c, &info, &self.thumbs, &self.exports);
         publish(self.app, self.status, |s| s.busy = None);
         match &res {
@@ -287,7 +295,9 @@ impl Ops for RealOps<'_> {
 }
 
 fn pass(app: &AppHandle, status: &Mutex<Status>, failed: &mut HashSet<(PathBuf, u64, u64)>) {
-    let Some(state) = app.try_state::<AppState>() else { return };
+    let Some(state) = app.try_state::<AppState>() else {
+        return;
+    };
     let (settings, thumbs, exports) = (
         state.settings.lock().clone(),
         state.paths.thumbs.clone(),
@@ -318,9 +328,16 @@ fn pass(app: &AppHandle, status: &Mutex<Status>, failed: &mut HashSet<(PathBuf, 
         exports,
         info: None,
     };
-    let Outcome { mut act, waiting_for_game } = run(&mut ops, list, used, limit);
+    let Outcome {
+        mut act,
+        waiting_for_game,
+    } = run(&mut ops, list, used, limit);
 
-    let over = library::scan(&settings.out_dir, &thumbs).iter().map(|c| c.bytes).sum::<u64>() > limit;
+    let over = library::scan(&settings.out_dir, &thumbs)
+        .iter()
+        .map(|c| c.bytes)
+        .sum::<u64>()
+        > limit;
     let cfg = state.settings.lock().storage.clone();
     let note = if !over || !cfg.enabled {
         None
@@ -382,7 +399,11 @@ fn compress(c: &Clip, info: &editor::Inspect, thumbs: &Path, exports: &Path) -> 
     }
     // Keep the clip's date, so it stays where it was in the library (and stays "oldest").
     let date = UNIX_EPOCH + Duration::from_millis(c.modified);
-    if let Err(e) = std::fs::File::options().write(true).open(&out).and_then(|f| f.set_modified(date)) {
+    if let Err(e) = std::fs::File::options()
+        .write(true)
+        .open(&out)
+        .and_then(|f| f.set_modified(date))
+    {
         return fail(e.to_string());
     }
     for suffix in ["jpg", "json", "probe.json"] {
@@ -468,11 +489,18 @@ mod tests {
         let mut f = fake(true, true, 5);
         let out = run(&mut f, clips(20), 2000, 1400);
         let expect = [
-            "compress 1", "compress 2", "compress 3", "compress 4", "compress 5", // 1750
-            "recycle 1", "compress 6", // 1700, 1650
-            "recycle 2", "compress 7", // 1600, 1550
-            "recycle 3", "compress 8", // 1500, 1450
-            "recycle 4",               // 1400: fits
+            "compress 1",
+            "compress 2",
+            "compress 3",
+            "compress 4",
+            "compress 5", // 1750
+            "recycle 1",
+            "compress 6", // 1700, 1650
+            "recycle 2",
+            "compress 7", // 1600, 1550
+            "recycle 3",
+            "compress 8", // 1500, 1450
+            "recycle 4",  // 1400: fits
         ];
         assert_eq!(f.log, expect);
         assert_eq!((out.act.compressed, out.act.recycled), (8, 4));

@@ -45,7 +45,11 @@ pub fn plan(target_bytes: u64, seconds: f64, audio_kbps: u32, src_w: u32, src_h:
     }
     .min(src_h);
     let width = ((src_w as u64 * height as u64 / src_h.max(1) as u64) as u32) & !1;
-    let fps = if video_kbps < 3000 { src_fps.min(30) } else { src_fps.min(60) };
+    let fps = if video_kbps < 3000 {
+        src_fps.min(30)
+    } else {
+        src_fps.min(60)
+    };
     Ok(Plan {
         width,
         height: height & !1,

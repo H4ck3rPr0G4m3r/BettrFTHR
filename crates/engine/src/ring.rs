@@ -161,7 +161,10 @@ mod tests {
         let end = 1000;
         assert_eq!(end - snap[0].pts, 100, "closest keyframe gives the exact span here");
         let snap = r.video_snapshot(120);
-        assert!((end - snap[0].pts - 120).abs() <= 25, "within half a GOP of the request");
+        assert!(
+            (end - snap[0].pts - 120).abs() <= 25,
+            "within half a GOP of the request"
+        );
         let snap = r.video_snapshot(0);
         assert_eq!(snap[0].pts, 950, "0 = latest keyframe");
     }
