@@ -34,12 +34,13 @@ jobs:
           npm ci
           npm run build
 
-      # tauri-build requires the externalBin sidecar to exist; a placeholder is enough for lint/test.
-      - name: Stub engine sidecar
-        shell: bash
-        run: |
-          mkdir -p app/src-tauri/binaries
-          touch "app/src-tauri/binaries/bettr-engine-$(rustc -vV | sed -n 's/host: //p').exe"
+      # tauri-build requires the externalBin sidecar; this builds the release engine and places it.
+      - name: Build engine sidecar
+        working-directory: app
+        run: npm run engine
+
+      - name: Format check
+        run: cargo fmt --all -- --check
 
       - name: Clippy
         run: cargo clippy --workspace --all-targets
