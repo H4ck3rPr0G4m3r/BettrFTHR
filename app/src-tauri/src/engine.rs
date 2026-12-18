@@ -160,11 +160,9 @@ impl Supervisor {
             }
         }
         self.publish();
-        if phase == Phase::Crashed {
-            if let Some(message) = error {
-                // Lets the tray-mode listener raise a native notification.
-                let _ = self.app.emit("engine-event", json!({"event": "error", "message": message}));
-            }
+        // Lets the tray-mode listener raise a native notification.
+        if let (Phase::Crashed, Some(message)) = (phase, error) {
+            let _ = self.app.emit("engine-event", json!({"event": "error", "message": message}));
         }
     }
 
