@@ -208,6 +208,58 @@ fn print_devices(devices: &[audio::DeviceInfo]) {
     eprintln!("  (* = Windows default; pass part of a name, e.g. --input \"Shure\")");
 }
 
+/// Parse the configured hotkeys; a bad string falls back to the default with a warning instead of
+/// killing the engine (the supervisor would just restart it forever).
+fn resolve_hotkeys(args: &mut Args) -> (hotkey::Hotkey, hotkey::Hotkey) {
+    let pick = |key: &mut String, default: &str| match hotkey::Hotkey::parse(key) {
+        Some(h) => h,
+        None => {
+            let msg = format!("bad hotkey `{key}`; using {default}");
+            tracing::warn!("{msg}");
+            emit(json!({"event": "warning", "message": msg}));
+            *key = default.to_owned();
+            hotkey::Hotkey::parse(default).expect("default hotkey parses")
+        }
+    };
+    let save = pick(&mut args.save_key, "F9");
+    let record = pick(&mut args.record_key, "F10");
+    (save, record)
+}
+
+/// Remove leftovers of interrupted writes (`*.mp4.tmp`, `*.compressing`) older than an hour.
+/// Best effort; touches nothing else.
+fn sweep_stale_temp(dir: &Path, depth: u32) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let path = e.path();
+        let Ok(meta) = e.metadata() else { continue };
+        if meta.is_dir() {
+            if depth > 0 {
+                sweep_stale_temp(&path, depth - 1);
+            }
+            continue;
+        }
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_lowercase())
+            .unwrap_or_default();
+        if !(name.ends_with(".mp4.tmp") || name.ends_with(".compressing")) {
+            continue;
+        }
+        let old = meta
+            .modified()
+            .ok()
+            .and_then(|m| m.elapsed().ok())
+            .is_some_and(|age| age > std::time::Duration::from_secs(3600));
+        if old {
+            match std::fs::remove_file(&path) {
+                Ok(()) => tracing::info!("removed stale temp file {}", path.display()),
+                Err(e) => tracing::warn!("could not remove stale temp file {}: {e}", path.display()),
+            }
+        }
+    }
+}
+
 fn emit(v: serde_json::Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{v}");
@@ -454,7 +506,7 @@ fn main() -> Result<()> {
         .with_writer(std::io::stderr)
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    let args = parse_args()?;
+    let mut args = parse_args()?;
     let _com = encoder::ComScope::init();
     unsafe { MFStartup(MF_VERSION, MFSTARTUP_FULL) }.context("MFStartup")?;
 
@@ -507,6 +559,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
 
+    sweep_stale_temp(&args.out_dir, 3);
     let mut video = VideoPipeline::start(None, &args.video)?;
     let mut audio = match AudioEngine::start(args.audio.clone()) {
         Ok(a) => Some(a),
@@ -545,9 +598,7 @@ fn main() -> Result<()> {
     }
     {
         let (hk_tx, hk_rx) = crossbeam_channel::unbounded::<i32>();
-        let save = hotkey::Hotkey::parse(&args.save_key).with_context(|| format!("bad hotkey {}", args.save_key))?;
-        let record =
-            hotkey::Hotkey::parse(&args.record_key).with_context(|| format!("bad hotkey {}", args.record_key))?;
+        let (save, record) = resolve_hotkeys(&mut args);
         hotkey::spawn(vec![(1, save), (2, record)], hk_tx);
         let tx = cmd_tx.clone();
         std::thread::spawn(move || {

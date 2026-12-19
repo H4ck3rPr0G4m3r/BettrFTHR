@@ -158,10 +158,16 @@ impl Supervisor {
                 s.recording_since = None;
             }
             if error.is_some() || phase == Phase::Running {
-                s.last_error = error;
+                s.last_error = error.clone();
             }
         }
         self.publish();
+        // Lets the tray-mode listener raise a native notification.
+        if let (Phase::Crashed, Some(message)) = (phase, error) {
+            let _ = self
+                .app
+                .emit("engine-event", json!({"event": "error", "message": message}));
+        }
     }
 
     fn run(self, rx: Receiver<Ctl>, mut want: bool) {
