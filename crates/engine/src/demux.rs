@@ -45,13 +45,22 @@ pub struct Track {
 
 impl Track {
     pub fn duration_secs(&self) -> f64 {
-        self.samples.last().map_or(0.0, |s| (s.pts + s.duration as u64) as f64 / self.timescale as f64)
+        self.samples
+            .last()
+            .map_or(0.0, |s| (s.pts + s.duration as u64) as f64 / self.timescale as f64)
     }
 
     /// Frame rate the video was recorded at. Unchanged frames aren't stored (a frame lasts
     /// until the next one), so this is the shortest frame, not frames per second.
     pub fn nominal_fps(&self) -> f64 {
-        let shortest = self.samples.iter().rev().skip(1).map(|s| s.duration).filter(|&d| d > 0).min();
+        let shortest = self
+            .samples
+            .iter()
+            .rev()
+            .skip(1)
+            .map(|s| s.duration)
+            .filter(|&d| d > 0)
+            .min();
         match shortest {
             // ±1 tick of rounding in the timestamps; recording rates are whole numbers.
             Some(d) => (self.timescale as f64 / d as f64).round(),
@@ -329,7 +338,11 @@ fn parse_trak(b: &[u8]) -> Result<Option<Track>> {
     let mut pts = 0u64;
     for (ci, &chunk_off) in chunk_offsets.iter().enumerate() {
         let chunk_no = ci as u32 + 1;
-        let per = stsc.iter().rev().find(|(first, _)| *first <= chunk_no).map_or(1, |(_, p)| *p);
+        let per = stsc
+            .iter()
+            .rev()
+            .find(|(first, _)| *first <= chunk_no)
+            .map_or(1, |(_, p)| *p);
         let mut off = chunk_off;
         for _ in 0..per {
             let (Some(&size), Some(&dur)) = (sizes.get(sample), durations.get(sample)) else {
@@ -548,8 +561,20 @@ mod tests {
             packets: &vp,
         };
         let audio = [
-            AudioTrack { name: "Mix", sample_rate: 48000, channels: 2, enabled: true, packets: &ap },
-            AudioTrack { name: "Mic", sample_rate: 48000, channels: 2, enabled: false, packets: &ap },
+            AudioTrack {
+                name: "Mix",
+                sample_rate: 48000,
+                channels: 2,
+                enabled: true,
+                packets: &ap,
+            },
+            AudioTrack {
+                name: "Mic",
+                sample_rate: 48000,
+                channels: 2,
+                enabled: false,
+                packets: &ap,
+            },
         ];
         let dir = std::env::temp_dir();
         let p = dir.join(format!("bettr-demux-{}.mp4", std::process::id()));
@@ -571,7 +596,8 @@ mod tests {
         // Fragmented: two GOP fragments.
         let f = dir.join(format!("bettr-demux-frag-{}.mp4", std::process::id()));
         let mut w = FragmentedWriter::create(&f, &video, &audio).unwrap();
-        w.write_fragment(&vp[..30], Some(vp[30].pts), &[&ap[..47], &ap[..47]]).unwrap();
+        w.write_fragment(&vp[..30], Some(vp[30].pts), &[&ap[..47], &ap[..47]])
+            .unwrap();
         w.write_fragment(&vp[30..], None, &[&ap[47..], &ap[47..]]).unwrap();
         w.finish().unwrap();
         let mut m = Mp4::open(&f).unwrap();

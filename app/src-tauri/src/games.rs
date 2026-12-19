@@ -119,7 +119,13 @@ const STORE_DIRS: &[&str] = &[
     "\\battle.net\\",
 ];
 
-const NOT_GAME_DIRS: &[&str] = &["riot client", "launcher", "steamworks shared", "wallpaper_engine", "directx"];
+const NOT_GAME_DIRS: &[&str] = &[
+    "riot client",
+    "launcher",
+    "steamworks shared",
+    "wallpaper_engine",
+    "directx",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct Game {
@@ -233,10 +239,7 @@ fn foreground_game() -> Option<Game> {
 
 /// Polls every 1.5 s and calls `on_change` when the current game changes.
 /// `enabled` is re-read every tick so the setting applies immediately.
-pub fn spawn_detector(
-    enabled: impl Fn() -> bool + Send + 'static,
-    on_change: impl Fn(Option<Game>) + Send + 'static,
-) {
+pub fn spawn_detector(enabled: impl Fn() -> bool + Send + 'static, on_change: impl Fn(Option<Game>) + Send + 'static) {
     std::thread::Builder::new()
         .name("game-detect".into())
         .spawn(move || {
@@ -277,9 +280,19 @@ mod tests {
 
     #[test]
     fn launchers_browsers_and_windows_are_not_games() {
-        assert_eq!(classify(r"C:\Riot Games\Riot Client\RiotClientServices.exe", true, ""), None);
+        assert_eq!(
+            classify(r"C:\Riot Games\Riot Client\RiotClientServices.exe", true, ""),
+            None
+        );
         assert_eq!(classify(r"C:\Riot Games\Riot Client\UX\Something.exe", false, ""), None);
-        assert_eq!(classify(r"C:\Program Files\Google\Chrome\Application\chrome.exe", true, "YouTube"), None);
+        assert_eq!(
+            classify(
+                r"C:\Program Files\Google\Chrome\Application\chrome.exe",
+                true,
+                "YouTube"
+            ),
+            None
+        );
         assert_eq!(classify(r"C:\Windows\System32\mmc.exe", true, "Console"), None);
         assert_eq!(classify(r"C:\Program Files\Zen Browser\zen.exe", true, "YouTube"), None);
         assert_eq!(classify(r"C:\Tools\notepad++.exe", false, "notes"), None);
@@ -287,7 +300,10 @@ mod tests {
 
     #[test]
     fn fullscreen_unknown_uses_title() {
-        assert_eq!(classify(r"C:\Games\Indie\game.exe", true, "Tiny Game").as_deref(), Some("Tiny Game"));
+        assert_eq!(
+            classify(r"C:\Games\Indie\game.exe", true, "Tiny Game").as_deref(),
+            Some("Tiny Game")
+        );
         assert_eq!(classify(r"C:\Games\Indie\game.exe", true, "").as_deref(), Some("game"));
         assert_eq!(
             classify(r"C:\Program Files\Java\bin\javaw.exe", false, "Minecraft 1.21").as_deref(),
