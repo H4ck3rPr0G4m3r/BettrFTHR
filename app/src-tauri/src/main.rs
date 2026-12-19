@@ -35,6 +35,7 @@ struct AppState {
     settings: Mutex<Settings>,
     engine: Engine,
     game: Mutex<Option<games::Game>>,
+    game_names: Mutex<games::GameNames>,
     detection_on: Arc<AtomicBool>,
     storage: storage::Storage,
 }
@@ -145,6 +146,21 @@ async fn list_clips(state: State<'_, AppState>) -> Res<Vec<library::Clip>> {
     let thumbs = state.paths.thumbs.clone();
     tauri::async_runtime::spawn_blocking(move || library::scan(&root, &thumbs))
         .await
+        .map_err(err)
+}
+
+#[tauri::command]
+async fn merge_game_folders(state: State<'_, AppState>, game: String) -> Res<usize> {
+    if state.engine.state().recording.is_some() {
+        return Err("Finish recording before merging folders.".into());
+    }
+    if state.storage.status().busy.is_some() {
+        return Err("Wait for clip compression to finish before merging folders.".into());
+    }
+    let root = state.settings.lock().out_dir.clone();
+    tauri::async_runtime::spawn_blocking(move || library::merge_game_folders(&root, &game))
+        .await
+        .map_err(err)?
         .map_err(err)
 }
 
@@ -430,6 +446,7 @@ fn main() {
                 settings: Mutex::new(settings),
                 engine,
                 game: Mutex::new(None),
+                game_names: Mutex::new(games::GameNames::load(data_dir.join("game-names.json"))),
                 detection_on: detection_on.clone(),
                 storage: storage::Storage::start(handle.clone()),
             });
@@ -437,6 +454,7 @@ fn main() {
             {
                 let h = handle.clone();
                 games::spawn_detector(
+                    &app.state::<AppState>().game_names.lock(),
                     move || detection_on.load(Ordering::Relaxed),
                     move |game| {
                         let state = h.state::<AppState>();
@@ -456,6 +474,17 @@ fn main() {
                         return;
                     };
                     let kind = v.get("event").and_then(|e| e.as_str()).unwrap_or_default();
+                    if matches!(kind, "clip_saved" | "recording_started")
+                        && let Some(name) = v.get("game").and_then(Value::as_str)
+                    {
+                        let state = h.state::<AppState>();
+                        let game = state.game.lock().clone();
+                        if let Some(game) = game
+                            && let Err(e) = state.game_names.lock().remember(&game, name)
+                        {
+                            tracing::warn!("could not save game name: {e}");
+                        }
+                    }
                     let (on, style, volume) = {
                         let s = h.state::<AppState>().settings.lock().clone();
                         (s.save_sound, s.sound_style, s.sound_volume)
@@ -522,6 +551,7 @@ fn main() {
             restart_engine,
             current_game,
             list_clips,
+            merge_game_folders,
             store_thumb,
             rename_clip,
             delete_clips,

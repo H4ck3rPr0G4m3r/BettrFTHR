@@ -35,6 +35,12 @@ Settings live in `%APPDATA%\dev.bettrfthr.app\settings.json`, the engine log in
 `%LOCALAPPDATA%\dev.bettrfthr.app\engine.log`. Clips default to `Videos\BettrFTHR`, one
 folder per detected game.
 
+For fullscreen games without a known name or store folder, BettrFTHR remembers the
+name by executable path after the first capture. The mapping lives in
+`%LOCALAPPDATA%\dev.bettrfthr.app\game-names.json`. Older folders with FPS counters
+appear together in the library. Open the game and choose **Merge folders** to move
+those clips into one folder on disk. Files with matching names are numbered to keep both.
+
 For UI checks without touching the mouse, start the dev app with
 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` and drive it with
 `node tools/cdp.mjs eval|shot|call ...`.

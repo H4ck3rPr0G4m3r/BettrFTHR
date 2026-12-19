@@ -3,7 +3,10 @@
 //! A detected game stays "current" until its process exits, so alt-tabbing to Discord and
 //! pressing the save hotkey still files the clip under the game.
 
-use std::path::Path;
+use regex::Regex;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, RECT, STILL_ACTIVE};
 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
@@ -133,38 +136,102 @@ pub struct Game {
     pub exe: String,
     #[serde(skip)]
     pub pid: u32,
+    #[serde(skip)]
+    fallback_key: Option<String>,
+}
+
+/// Match trailing performance counters both in window titles and after the engine
+/// has replaced slashes and pipes with spaces in a folder name.
+pub fn without_stats(name: &str) -> &str {
+    static STATS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)(?:^|\s+|\s*[\[(])\s*[0-9]+(?:[.,][0-9]+)?\s*fps",
+            r"(?:\s+[0-9]+(?:[.,][0-9]+)?\s*ms(?:[/ ]frame)?)?",
+            r"(?:\s+[0-9]+\s+draws[/ ]frame)?\s*[\])]?$"
+        ))
+        .unwrap()
+    });
+    match STATS.find(name) {
+        Some(m) => name[..m.start()].trim_end_matches([' ', '-', '|', '–', '—']),
+        None => name,
+    }
+}
+
+/// Keep the first name per executable path for the session. Only persist games
+/// we actually captured, so unrelated fullscreen window titles stay out of the file.
+pub struct GameNames {
+    file: PathBuf,
+    saved: HashMap<String, String>,
+}
+
+impl GameNames {
+    pub fn load(file: PathBuf) -> Self {
+        let saved = std::fs::read(&file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default();
+        Self { file, saved }
+    }
+
+    pub fn remember(&mut self, game: &Game, captured: &str) -> anyhow::Result<()> {
+        let Some(key) = &game.fallback_key else { return Ok(()) };
+        // A replay can finish saving after the user switches games.
+        if game.name != captured || self.saved.contains_key(key) {
+            return Ok(());
+        }
+        let mut saved = self.saved.clone();
+        saved.insert(key.clone(), game.name.clone());
+        let tmp = self.file.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(&saved)?)?;
+        std::fs::rename(tmp, &self.file)?;
+        self.saved = saved;
+        Ok(())
+    }
 }
 
 /// Name for a game process, or `None` if it doesn't look like one.
-pub fn classify(path: &str, fullscreen: bool, title: &str) -> Option<String> {
-    let exe = Path::new(path).file_name()?.to_string_lossy().to_lowercase();
+fn detect(path: &str, pid: u32, fullscreen: bool, title: &str, names: &mut HashMap<String, String>) -> Option<Game> {
+    let filename = Path::new(path).file_name()?.to_string_lossy();
+    let exe = filename.to_lowercase();
+    let game = |name, fallback_key| Game {
+        name,
+        exe: filename.into_owned(),
+        pid,
+        fallback_key,
+    };
     if NOT_GAMES.contains(&exe.as_str()) {
         return None;
     }
     if exe == "javaw.exe" {
-        return title.starts_with("Minecraft").then(|| "Minecraft".to_owned());
+        return title
+            .starts_with("Minecraft")
+            .then(|| game("Minecraft".to_owned(), None));
     }
     if let Some((_, name)) = KNOWN.iter().find(|(e, _)| *e == exe) {
-        return Some((*name).to_owned());
+        return Some(game((*name).to_owned(), None));
     }
-    let lower = path.to_lowercase();
+    let lower = path.to_ascii_lowercase();
     for marker in STORE_DIRS {
         if let Some(i) = lower.find(marker) {
             let start = i + marker.len();
             let folder = path[start..].split('\\').next().unwrap_or_default();
             if !folder.is_empty() && !NOT_GAME_DIRS.iter().any(|n| folder.to_lowercase().contains(n)) {
-                return Some(folder.to_owned());
+                return Some(game(folder.to_owned(), None));
             }
         }
     }
-    // Unknown program covering the whole monitor: probably a game. Name it after its window.
+    // Unknown fullscreen games often include the current map, server or FPS in the title.
     if fullscreen && !lower.contains("\\windows\\") {
-        let t = title.trim();
-        return Some(if t.is_empty() {
-            Path::new(path).file_stem()?.to_string_lossy().into_owned()
-        } else {
-            t.to_owned()
-        });
+        if let Some(name) = names.get(&lower) {
+            return Some(game(name.clone(), Some(lower)));
+        }
+        let title = without_stats(title.trim()).replace(['|', '/'], " ");
+        let mut name = title.split_whitespace().collect::<Vec<_>>().join(" ");
+        if name.is_empty() {
+            name = Path::new(path).file_stem()?.to_string_lossy().into_owned();
+        }
+        names.insert(lower.clone(), name.clone());
+        return Some(game(name, Some(lower)));
     }
     None
 }
@@ -216,7 +283,7 @@ fn covers_monitor(hwnd: HWND) -> bool {
     }
 }
 
-fn foreground_game() -> Option<Game> {
+fn foreground_game(names: &mut HashMap<String, String>) -> Option<Game> {
     unsafe {
         let hwnd = GetForegroundWindow();
         if hwnd.is_invalid() {
@@ -231,15 +298,18 @@ fn foreground_game() -> Option<Game> {
         let mut title = [0u16; 256];
         let n = GetWindowTextW(hwnd, &mut title);
         let title = String::from_utf16_lossy(&title[..n.max(0) as usize]);
-        let name = classify(&path, covers_monitor(hwnd), &title)?;
-        let exe = Path::new(&path).file_name()?.to_string_lossy().into_owned();
-        Some(Game { name, exe, pid })
+        detect(&path, pid, covers_monitor(hwnd), &title, names)
     }
 }
 
 /// Polls every 1.5 s and calls `on_change` when the current game changes.
 /// `enabled` is re-read every tick so the setting applies immediately.
-pub fn spawn_detector(enabled: impl Fn() -> bool + Send + 'static, on_change: impl Fn(Option<Game>) + Send + 'static) {
+pub fn spawn_detector(
+    saved: &GameNames,
+    enabled: impl Fn() -> bool + Send + 'static,
+    on_change: impl Fn(Option<Game>) + Send + 'static,
+) {
+    let mut names = saved.saved.clone();
     std::thread::Builder::new()
         .name("game-detect".into())
         .spawn(move || {
@@ -248,7 +318,7 @@ pub fn spawn_detector(enabled: impl Fn() -> bool + Send + 'static, on_change: im
                 let next = if !enabled() {
                     None
                 } else {
-                    match foreground_game() {
+                    match foreground_game(&mut names) {
                         Some(g) => Some(g),
                         None => current.clone().filter(|g| process_alive(g.pid)),
                     }
@@ -266,7 +336,11 @@ pub fn spawn_detector(enabled: impl Fn() -> bool + Send + 'static, on_change: im
 
 #[cfg(test)]
 mod tests {
-    use super::classify;
+    use super::*;
+
+    fn classify(path: &str, fullscreen: bool, title: &str) -> Option<String> {
+        detect(path, 1, fullscreen, title, &mut HashMap::new()).map(|g| g.name)
+    }
 
     #[test]
     fn known_and_store_games() {
@@ -296,6 +370,52 @@ mod tests {
         assert_eq!(classify(r"C:\Windows\System32\mmc.exe", true, "Console"), None);
         assert_eq!(classify(r"C:\Program Files\Zen Browser\zen.exe", true, "YouTube"), None);
         assert_eq!(classify(r"C:\Tools\notepad++.exe", false, "notes"), None);
+    }
+
+    #[test]
+    fn fullscreen_stats_are_not_part_of_the_game_name() {
+        let exe = r"C:\Games\Indie\game.exe";
+        for title in [
+            "Americas | larp 30 fps 33.3 ms/frame 1341 draws/frame",
+            "Americas | larp 25 fps 39.7 ms/frame 7432 draws/frame",
+            "Americas | larp [59.9 FPS]",
+        ] {
+            assert_eq!(classify(exe, true, title).as_deref(), Some("Americas larp"));
+        }
+        for title in [
+            "Tiny Game 2",
+            "FPS Chess",
+            "Game 2026 - Chapter 3",
+            "Super 60 FPS Edition",
+        ] {
+            assert_eq!(classify(exe, true, title).as_deref(), Some(title));
+        }
+    }
+
+    #[test]
+    fn fallback_follows_the_install_across_title_changes_and_restarts() {
+        let file = std::env::temp_dir().join(format!("bettr-names-{}.json", std::process::id()));
+        let mut saved = GameNames::load(file.clone());
+        let mut names = saved.saved.clone();
+        let exe = r"C:\Games\Indie\game.exe";
+        let first = detect(exe, 1, true, "Tiny Game", &mut names).unwrap();
+        assert_eq!(detect(exe, 1, true, "New server", &mut names).unwrap(), first);
+        assert!(detect(exe, 1, false, "New server", &mut names).is_none());
+        assert_eq!(
+            detect(r"C:\Other\game.exe", 2, true, "Another Game", &mut names)
+                .unwrap()
+                .name,
+            "Another Game"
+        );
+
+        saved.remember(&first, "Unrelated replay").unwrap();
+        assert!(!file.exists());
+        saved.remember(&first, "Tiny Game").unwrap();
+        let mut restored = GameNames::load(file.clone()).saved;
+        assert_eq!(restored.len(), 1);
+        let again = detect(r"c:\games\indie\GAME.exe", 3, true, "Another map", &mut restored).unwrap();
+        assert_eq!(again.name, first.name);
+        std::fs::remove_file(file).unwrap();
     }
 
     #[test]

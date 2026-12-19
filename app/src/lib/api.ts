@@ -162,6 +162,7 @@ export const api = {
   restartEngine: () => invoke<void>("restart_engine"),
   currentGame: () => invoke<Game | null>("current_game"),
   listClips: () => invoke<Clip[]>("list_clips"),
+  mergeGameFolders: (game: string) => invoke<number>("merge_game_folders", { game }),
   storeThumb: (path: string, jpeg: Uint8Array, duration: number) =>
     invoke<string>("store_thumb", { path, jpeg: Array.from(jpeg), duration }),
   renameClip: (path: string, title: string) => invoke<string>("rename_clip", { path, title }),

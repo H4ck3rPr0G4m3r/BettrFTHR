@@ -70,6 +70,9 @@ export function Library({ filter }: { filter: Filter }) {
         }
       />
       <div className={cx("min-h-0 flex-1 overflow-y-auto px-6 pt-5", selecting ? "pb-24" : "pb-6")}>
+        {filter.kind === "game" && !search.trim() && !selecting && (
+          <MergeFolders key={filter.game} game={filter.game} clips={shown} />
+        )}
         {!loaded ? (
           <Skeleton />
         ) : shown.length === 0 ? (
@@ -96,6 +99,43 @@ export function Library({ filter }: { filter: Filter }) {
         )}
       </div>
       <SelectionBar shown={shown} recordingPath={recordingPath} />
+    </div>
+  );
+}
+
+function MergeFolders({ game, clips }: { game: string; clips: Clip[] }) {
+  const [busy, setBusy] = useState(false);
+  const recording = useApp((s) => s.engine?.recording);
+  const toast = useApp((s) => s.toast);
+  const count = clips.filter((c) => c.path.split(/[\\/]/).at(-2) !== game).length;
+  if (!count) return null;
+
+  const merge = async () => {
+    setBusy(true);
+    try {
+      const moved = await api.mergeGameFolders(game);
+      toast({ tone: "info", title: `Moved ${moved} ${moved === 1 ? "clip" : "clips"} into ${game}` });
+    } catch (e) {
+      toast({ tone: "error", title: "Could not finish merging folders", body: errorText(e) });
+    } finally {
+      // Some clips may have moved before a locked file stopped the merge.
+      await useApp.getState().refreshClips();
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="mb-5 flex items-center justify-between gap-4 rounded-card border border-line bg-panel p-3">
+      <p className="text-[13px] text-muted">
+        {recording ? (
+          "Finish recording to merge folders."
+        ) : (
+          <>Move {count} {count === 1 ? "clip" : "clips"} from old FPS folders into <strong className="text-fg">{game}</strong>?</>
+        )}
+      </p>
+      <Button size="sm" onClick={merge} disabled={busy || !!recording}>
+        {busy ? "Merging…" : "Merge folders"}
+      </Button>
     </div>
   );
 }
